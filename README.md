@@ -60,6 +60,7 @@ Lists are stored in the existing SQLite database, keyed to the same anonymous br
 
 ## 📢 News
 
+- **[2026/12/01]** `grpo_token_loss` — token-level GRPO with a response mask and a masked-mean aggregation; the GRPO advantages now use the `torch.std` default (sample std), matching verl and TRL. 🔥
 - **[2026/06/16]** Hot100 gap pass — 100 problems including causal LM loss, manual backprop, Transformer encoder, and encoder-decoder decoder layers. 🔥
 - **[2026/04/20]** New GNN learning path — 8 problems covering GCN, GAT, GIN, MPNN, GraphSAGE, link prediction, and graph autoencoders. 🔥
 - **[2026/04/20]** New UI redesign with OKLch color system, dark mode, and Geist typography — classic design still available via toggle. 🔥

@@ -4,8 +4,8 @@ TASK = {
     "title": "GRPO Clipped Sequence-Level Surrogate",
     "title_zh": "GRPO 裁剪代理目标（序列级简化）",
     "difficulty": "Hard",
-    "description_en": "Implement a PPO-style clipped surrogate for GRPO.\n\nThe simpler GRPO task in this site teaches group-relative reward normalization with a policy-gradient style loss. This advanced version adds old-policy importance ratios and PPO-style clipping, but uses one log-probability per whole response. It is a simplified sequence-level objective, not a complete token-level GRPO implementation with response masking, length reduction, reference KL and training-system details.\n\n**Signature:** `grpo_clipped_loss(new_logps, old_logps, rewards, group_ids, clip_ratio=0.2, eps=1e-5) -> Tensor`\n\n**Parameters:**\n- `new_logps` — current policy log-probabilities, shape (B,)\n- `old_logps` — old policy log-probabilities, shape (B,), treated as constant\n- `rewards` — scalar rewards, shape (B,)\n- `group_ids` — integer prompt/group identifiers, shape (B,)\n- `clip_ratio` — clipping range epsilon\n- `eps` — epsilon for reward-standard-deviation stability\n\n**Returns:** scalar loss\n\n**Constraints:**\n- Per-group normalized advantage: `A_i = (reward_i - mean_group) / (std_group + eps)`, with `std_group` the **population** std (`unbiased=False`)\n- Importance ratio: `ratio_i = exp(new_logps_i - old_logps_i.detach())`\n- Loss: `-mean(min(ratio_i * A_i, clamp(ratio_i, 1-clip_ratio, 1+clip_ratio) * A_i))`\n- Gradients flow only through `new_logps`",
-    "description_zh": "实现带 PPO-style ratio clipping 的 GRPO 裁剪代理损失。\n\n本站较简化的 GRPO 题用于练习组内奖励归一化和 policy-gradient 风格损失。本进阶版保留组相对优势计算，加入旧策略重要性采样比率和裁剪，但每条回复只有一个 log-prob。它是序列级简化目标，不包括实际训练的逐 token Mask、长度归一化、Reference KL 等细节。\n\n**签名:** `grpo_clipped_loss(new_logps, old_logps, rewards, group_ids, clip_ratio=0.2, eps=1e-5) -> Tensor`\n\n**参数:**\n- `new_logps` — 当前策略对数概率，形状 (B,)\n- `old_logps` — 旧策略对数概率，形状 (B,)，视为常量\n- `rewards` — 标量奖励，形状 (B,)\n- `group_ids` — 整数提示/组标识，形状 (B,)\n- `clip_ratio` — 裁剪范围 epsilon\n- `eps` — 奖励标准差的数值稳定项\n\n**返回:** 标量损失\n\n**约束:**\n- 组内归一化优势：`A_i = (reward_i - mean_group) / (std_group + eps)`，`std_group` 是**总体**标准差（`unbiased=False`）\n- 重要性采样比率：`ratio_i = exp(new_logps_i - old_logps_i.detach())`\n- 损失：`-mean(min(ratio_i * A_i, clamp(ratio_i, 1-clip_ratio, 1+clip_ratio) * A_i))`\n- 梯度仅通过 `new_logps` 流动",
+    "description_en": "Implement a PPO-style clipped surrogate for GRPO.\n\nThe simpler GRPO task in this site teaches group-relative reward normalization with a policy-gradient style loss. This advanced version adds old-policy importance ratios and PPO-style clipping, but uses one log-probability per whole response. It is a simplified sequence-level objective, not a complete token-level GRPO implementation with response masking, length reduction, reference KL and training-system details.\n\n**Signature:** `grpo_clipped_loss(new_logps, old_logps, rewards, group_ids, clip_ratio=0.2, eps=1e-5) -> Tensor`\n\n**Parameters:**\n- `new_logps` — current policy log-probabilities, shape (B,); one value per response, i.e. the whole-response log-probability (sum of its per-token log-probs)\n- `old_logps` — old policy log-probabilities, shape (B,), treated as constant\n- `rewards` — scalar rewards, shape (B,)\n- `group_ids` — integer prompt/group identifiers, shape (B,)\n- `clip_ratio` — clipping range epsilon\n- `eps` — epsilon for reward-standard-deviation stability\n\n**Returns:** scalar loss\n\n**Constraints:**\n- Per-group normalized advantage: `A_i = (reward_i - mean_group) / (std_group + eps)`, with `std_group` the `torch.std` **default**, i.e. the sample std over `n-1` (`unbiased=True`); verl and TRL both use it, the population std would rescale all advantages by `sqrt(n/(n-1))`\n- Importance ratio: `ratio_i = exp(new_logps_i - old_logps_i.detach())`\n- Loss: `-mean(min(ratio_i * A_i, clamp(ratio_i, 1-clip_ratio, 1+clip_ratio) * A_i))`\n- Gradients flow only through `new_logps`",
+    "description_zh": "实现带 PPO-style ratio clipping 的 GRPO 裁剪代理损失。\n\n本站较简化的 GRPO 题用于练习组内奖励归一化和 policy-gradient 风格损失。本进阶版保留组相对优势计算，加入旧策略重要性采样比率和裁剪，但每条回复只有一个 log-prob。它是序列级简化目标，不包括实际训练的逐 token Mask、长度归一化、Reference KL 等细节。\n\n**签名:** `grpo_clipped_loss(new_logps, old_logps, rewards, group_ids, clip_ratio=0.2, eps=1e-5) -> Tensor`\n\n**参数:**\n- `new_logps` — 当前策略对数概率，形状 (B,)；每条回复一个值，即整条回复的 log 概率（逐 token log 概率之和）\n- `old_logps` — 旧策略对数概率，形状 (B,)，视为常量\n- `rewards` — 标量奖励，形状 (B,)\n- `group_ids` — 整数提示/组标识，形状 (B,)\n- `clip_ratio` — 裁剪范围 epsilon\n- `eps` — 奖励标准差的数值稳定项\n\n**返回:** 标量损失\n\n**约束:**\n- 组内归一化优势：`A_i = (reward_i - mean_group) / (std_group + eps)`，`std_group` 用 `torch.std` 的**默认**口径，即 `n-1` 的样本标准差（`unbiased=True`）；verl 与 TRL 都是这个默认，换成总体标准差会把所有优势缩放 `sqrt(n/(n-1))` 倍\n- 重要性采样比率：`ratio_i = exp(new_logps_i - old_logps_i.detach())`\n- 损失：`-mean(min(ratio_i * A_i, clamp(ratio_i, 1-clip_ratio, 1+clip_ratio) * A_i))`\n- 梯度仅通过 `new_logps` 流动",
     "function_name": "grpo_clipped_loss",
     "hint": (
         "1. compute group-normalized rewards as detached advantages\n"
@@ -39,7 +39,7 @@ TASK = {
             "    for gid in group_ids.unique():\n"
             "        mask = group_ids == gid\n"
             "        r = rewards[mask]\n"
-            "        advantages[mask] = (r - r.mean()) / (r.std(unbiased=False) + eps)\n"
+            "        advantages[mask] = (r - r.mean()) / (r.std() + eps)  # sample std, torch default\n"
             "    advantages = advantages.detach()\n"
             "    ratio = torch.exp(new_logps - old_logps.detach())\n"
             "    unclipped = ratio * advantages\n"
@@ -63,7 +63,7 @@ TASK = {
             "rewards = torch.tensor([1.0, 0.0])\n"
             "group_ids = torch.tensor([0, 0])\n"
             "loss = {fn}(new_logps, old_logps, rewards, group_ids, clip_ratio=0.2)\n"
-            "advantages = torch.tensor([1.0, -1.0]) / (1.0 + 2e-5)\n"
+            "advantages = (rewards - rewards.mean()) / (rewards.std() + 1e-5)\n"
             "ratio = torch.exp(new_logps - old_logps)\n"
             "unclipped_no_clip_loss = -(ratio * advantages).mean()\n"
             "assert loss > unclipped_no_clip_loss, 'Positive-advantage ratio above clip range should be clipped to a more conservative objective'\n"
@@ -116,7 +116,7 @@ assert abs(new.grad[3].item()) < 1e-7
         mask = group_ids == gid
         group_rewards = rewards[mask]
         mean = group_rewards.mean()
-        std = group_rewards.std(unbiased=False)
+        std = group_rewards.std()  # sample std (torch default), same as verl/TRL
         advantages[mask] = (group_rewards - mean) / (std + eps)
 
     advantages = advantages.detach()

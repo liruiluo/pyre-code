@@ -46,6 +46,7 @@
         "ppo_full_loss",
         "grpo_loss",
         "grpo_clipped_loss",
+        "grpo_token_loss",
         "kd_loss",
         "reverse_kl_loss",
         "topk_kd_loss",
