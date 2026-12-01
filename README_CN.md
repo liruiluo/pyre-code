@@ -58,6 +58,7 @@
 
 ## 📢 最新动态
 
+- **[2026/12/01]** 新增 `grpo_token_loss` — 逐 token GRPO（含 response mask 与掩码平均聚合）；GRPO 组内优势统一改用 `torch.std` 默认口径（样本 std），与 verl / TRL 对齐。🔥
 - **[2026/06/16]** Hot100 缺口补齐 — 题库达到 100 道，新增因果 LM loss、手写反传、Transformer Encoder、Encoder-Decoder Decoder 层。🔥
 - **[2026/04/20]** 新增 GNN 学习路径 — 8 道题覆盖 GCN、GAT、GIN、MPNN、GraphSAGE、链接预测、图自编码器。🔥
 - **[2026/04/20]** 全新 UI 设计，采用 OKLch 色彩系统、暗色模式和 Geist 字体 — 可一键切换回经典设计。🔥

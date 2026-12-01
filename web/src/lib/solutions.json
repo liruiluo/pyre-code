@@ -1096,6 +1096,25 @@
       }
     ]
   },
+  "coding_agent_harness": {
+    "cells": [
+      {
+        "type": "code",
+        "source": "import json\n\nBASH_TOOL = {\n    \"type\": \"function\",\n    \"name\": \"bash\",\n    \"description\": \"Run a Bash command in the isolated coding workspace. Return stdout, stderr, and exit code.\",\n    \"parameters\": {\n        \"type\": \"object\",\n        \"properties\": {\"command\": {\"type\": \"string\"}},\n        \"required\": [\"command\"],\n        \"additionalProperties\": False,\n    },\n    \"strict\": True,\n}\n\nAGENT_INSTRUCTIONS = (\n    \"You are a coding agent. Use bash to inspect and edit files, then run tests. \"\n    \"Treat tool errors as observations and try to fix the code. \"\n    \"Stay inside the isolated workspace and only claim success after verification.\"\n)\n\ndef run_coding_agent(client, bash, task, model=\"gpt-6.2-sol\", max_steps=8):\n    if max_steps < 1:\n        raise ValueError(\"max_steps must be positive\")\n\n    response = client.responses.create(\n        model=model, instructions=AGENT_INSTRUCTIONS,\n        input=[{\"role\": \"user\", \"content\": task}], tools=[BASH_TOOL],\n    )\n    for step in range(max_steps + 1):\n        # A failed/incomplete response is not a successful final answer.\n        status = getattr(response, \"status\", \"completed\")\n        if status != \"completed\":\n            raise RuntimeError(f\"Model response not completed: {status}\")\n        calls = [item for item in response.output if item.type == \"function_call\"]\n        if not calls:\n            if not response.output_text:\n                raise RuntimeError(\"Model returned neither tool calls nor final text\")\n            return response.output_text\n        if step == max_steps:\n            raise RuntimeError(\"Coding agent exceeded max_steps\")\n\n        feedback = []\n        for call in calls:\n            try:\n                if call.name != \"bash\":\n                    raise ValueError(\"Unknown tool: \" + str(call.name))\n                arguments = json.loads(call.arguments)\n                if not isinstance(arguments, dict):\n                    raise ValueError(\"Tool arguments must be a JSON object\")\n                command = arguments.get(\"command\")\n                if not isinstance(command, str) or not command.strip():\n                    raise ValueError(\"bash requires a nonempty command\")\n                result = bash(command)\n                output = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)\n            except Exception as exc:\n                output = json.dumps({\"error\": f\"{type(exc).__name__}: {exc}\"})\n            feedback.append({\n                \"type\": \"function_call_output\",\n                \"call_id\": call.call_id,\n                \"output\": output,\n            })\n        response = client.responses.create(\n            model=model, instructions=AGENT_INSTRUCTIONS,\n            previous_response_id=response.id, input=feedback, tools=[BASH_TOOL],\n        )\n    raise RuntimeError(\"Coding agent did not finish\")",
+        "role": "solution"
+      },
+      {
+        "type": "markdown",
+        "source": "A minimal **real** Coding Agent harness is a loop: call GPT-6 → inspect function_call items → dispatch Bash in a sandbox → send function_call_output with the same call_id → continue via previous_response_id → return the final response. Multiple tool calls in one response require matching outputs. Tests use a mock API and executor; the live example in examples/gpt6_bash_agent.py uses an actual OpenAI Responses client and a Docker sandbox. The persistent **workspace** holds code, whereas the Docker runtime executes Bash. Never put API keys in the web grader or run an unrestricted model-command subprocess on the Pyre host.",
+        "role": "explanation"
+      },
+      {
+        "type": "code",
+        "source": "# This demo uses a mock client, not the OpenAI API.\nfrom types import SimpleNamespace as NS\nclass FakeResponses:\n    def __init__(self): self.n = 0\n    def create(self, **kwargs):\n        self.n += 1\n        if self.n == 1:\n            return NS(id=\"r1\", output=[NS(type=\"function_call\", name=\"bash\",\n                call_id=\"c1\", arguments='{\"command\":\"python -V\"}')], output_text=\"\")\n        return NS(id=\"r2\", output=[], output_text=\"Python is available.\")\nclient = NS(responses=FakeResponses())\nprint(run_coding_agent(client, lambda cmd: {\"stdout\":\"Python 3.11\",\"exit_code\":0}, \"Check Python\"))",
+        "role": "demo"
+      }
+    ]
+  },
   "delta_rule_scan": {
     "cells": [
       {
@@ -1184,7 +1203,7 @@
     "cells": [
       {
         "type": "code",
-        "source": "def grpo_clipped_loss(new_logps: Tensor, old_logps: Tensor, rewards: Tensor,\n                      group_ids: Tensor, clip_ratio: float = 0.2,\n                      eps: float = 1e-5) -> Tensor:\n    \"\"\"Clipped GRPO surrogate loss.\n\n    new_logps: (B,) current policy log-probabilities\n    old_logps: (B,) rollout/old policy log-probabilities, treated as constant\n    rewards: (B,) scalar rewards for sampled responses\n    group_ids: (B,) integer group ids; same id means same prompt/group\n    returns: scalar clipped GRPO loss Tensor\n    \"\"\"\n    advantages = torch.empty_like(rewards)\n    for gid in group_ids.unique():\n        mask = group_ids == gid\n        group_rewards = rewards[mask]\n        mean = group_rewards.mean()\n        std = group_rewards.std(unbiased=False)\n        advantages[mask] = (group_rewards - mean) / (std + eps)\n\n    advantages = advantages.detach()\n    ratios = torch.exp(new_logps - old_logps.detach())\n    unclipped = ratios * advantages\n    clipped = torch.clamp(ratios, 1.0 - clip_ratio, 1.0 + clip_ratio) * advantages\n    return -torch.min(unclipped, clipped).mean()",
+        "source": "def grpo_clipped_loss(new_logps: Tensor, old_logps: Tensor, rewards: Tensor,\n                      group_ids: Tensor, clip_ratio: float = 0.2,\n                      eps: float = 1e-5) -> Tensor:\n    \"\"\"Clipped GRPO surrogate loss.\n\n    new_logps: (B,) current policy log-probabilities\n    old_logps: (B,) rollout/old policy log-probabilities, treated as constant\n    rewards: (B,) scalar rewards for sampled responses\n    group_ids: (B,) integer group ids; same id means same prompt/group\n    returns: scalar clipped GRPO loss Tensor\n    \"\"\"\n    advantages = torch.empty_like(rewards)\n    for gid in group_ids.unique():\n        mask = group_ids == gid\n        group_rewards = rewards[mask]\n        mean = group_rewards.mean()\n        std = group_rewards.std()  # sample std (torch default), same as verl/TRL\n        advantages[mask] = (group_rewards - mean) / (std + eps)\n\n    advantages = advantages.detach()\n    ratios = torch.exp(new_logps - old_logps.detach())\n    unclipped = ratios * advantages\n    clipped = torch.clamp(ratios, 1.0 - clip_ratio, 1.0 + clip_ratio) * advantages\n    return -torch.min(unclipped, clipped).mean()",
         "role": "solution"
       },
       {
@@ -1198,12 +1217,26 @@
     "cells": [
       {
         "type": "code",
-        "source": "def grpo_loss(logps: Tensor, rewards: Tensor, group_ids: Tensor,\n              eps: float = 1e-5) -> Tensor:\n    \"\"\"Group Relative Policy Optimization (GRPO) loss.\n\n    logps: (B,) policy log-probs for each sampled response\n    rewards: (B,) scalar rewards for each response\n    group_ids: (B,) integers, same id = same prompt/group\n    returns: scalar loss (Tensor)\n    \"\"\"\n    # Compute per-group normalized advantages A_i\n    unique_ids = group_ids.unique()\n    advantages = torch.empty_like(rewards)\n    for gid in unique_ids:\n        mask = group_ids == gid\n        r_g = rewards[mask]\n        mean_g = r_g.mean()\n        std_g = r_g.std(unbiased=False)\n        advantages[mask] = (r_g - mean_g) / (std_g + eps)\n\n    # Stop gradient through advantages\n    advantages_detached = advantages.detach()\n\n    # GRPO objective: -E[A_i * logpi_i]\n    return -(advantages_detached * logps).mean()",
+        "source": "def grpo_loss(logps: Tensor, rewards: Tensor, group_ids: Tensor,\n              eps: float = 1e-5) -> Tensor:\n    \"\"\"Group Relative Policy Optimization (GRPO) loss.\n\n    logps: (B,) policy log-probs for each sampled response\n    rewards: (B,) scalar rewards for each response\n    group_ids: (B,) integers, same id = same prompt/group\n    returns: scalar loss (Tensor)\n    \"\"\"\n    # Compute per-group normalized advantages A_i\n    unique_ids = group_ids.unique()\n    advantages = torch.empty_like(rewards)\n    for gid in unique_ids:\n        mask = group_ids == gid\n        r_g = rewards[mask]\n        mean_g = r_g.mean()\n        std_g = r_g.std()  # sample std (torch.std default), same as verl/TRL\n        advantages[mask] = (r_g - mean_g) / (std_g + eps)\n\n    # Stop gradient through advantages\n    advantages_detached = advantages.detach()\n\n    # GRPO objective: -E[A_i * logpi_i]\n    return -(advantages_detached * logps).mean()",
         "role": "solution"
       },
       {
         "type": "code",
         "source": "logps = torch.tensor([0.0, -0.5, -1.0, -1.5])\nrewards = torch.tensor([1.0, 0.8, 0.2, 0.0])\ngroup_ids = torch.tensor([0, 0, 1, 1])\nprint('Loss:', grpo_loss(logps, rewards, group_ids).item())",
+        "role": "demo"
+      }
+    ]
+  },
+  "grpo_token_loss": {
+    "cells": [
+      {
+        "type": "code",
+        "source": "def grpo_token_loss(new_logps: Tensor, old_logps: Tensor, rewards: Tensor,\n                    group_ids: Tensor, response_mask: Tensor,\n                    clip_ratio: float = 0.2, eps: float = 1e-6) -> Tensor:\n    \"\"\"Token-level GRPO clipped policy loss.\n\n    new_logps: (B, T) current policy per-token log-probabilities\n    old_logps: (B, T) rollout-policy per-token log-probabilities, constant\n    rewards: (B,) scalar outcome reward per response\n    group_ids: (B,) integer group ids; same id means same prompt\n    response_mask: (B, T) nonzero on real response tokens\n    returns: scalar masked-mean loss\n    \"\"\"\n    # Per-group advantage, normalized by the sample std (torch.std default, as in verl/TRL).\n    advantages = torch.empty_like(rewards)\n    for gid in group_ids.unique():\n        group = group_ids == gid\n        r = rewards[group]\n        advantages[group] = (r - r.mean()) / (r.std() + eps)\n\n    adv = advantages.detach().unsqueeze(-1)          # (B, 1), broadcast over tokens\n    ratio = torch.exp(new_logps - old_logps.detach())  # (B, T), per token\n\n    unclipped = ratio * adv\n    clipped = torch.clamp(ratio, 1.0 - clip_ratio, 1.0 + clip_ratio) * adv\n    objective = torch.minimum(unclipped, clipped)\n\n    mask = response_mask.to(objective.dtype)\n    denom = mask.sum()\n    if denom <= 0:\n        # Keep the graph connected: a Python 0.0 would break .backward() upstream.\n        return new_logps.sum() * 0\n    return -(objective * mask).sum() / denom",
+        "role": "solution"
+      },
+      {
+        "type": "code",
+        "source": "new_logps = torch.tensor([[-0.1, -0.2, -0.3], [-0.4, -0.5, 0.0]])\nold_logps = torch.tensor([[-0.1, -0.3, -0.4], [-0.4, -0.4, 0.0]])\nrewards = torch.tensor([1.0, 0.0])\ngroup_ids = torch.tensor([0, 0])\nresponse_mask = torch.tensor([[1, 1, 1], [1, 1, 0]], dtype=torch.float32)\nprint('Loss:', grpo_token_loss(new_logps, old_logps, rewards, group_ids, response_mask).item())",
         "role": "demo"
       }
     ]
@@ -1540,25 +1573,6 @@
       {
         "type": "code",
         "source": "import torch\npositions = torch.arange(0, 1024, 16)\ncos, sin = yarn_rope_cache(positions, 32, original_max_position=4096, scale_factor=8.0)\nprint('cos shape:', tuple(cos.shape))\nprint('position 1000, dims 0/4/12:', cos[62, 0].item(), cos[62, 8].item(), cos[62, 24].item())",
-        "role": "demo"
-      }
-    ]
-  },
-  "coding_agent_harness": {
-    "cells": [
-      {
-        "type": "code",
-        "source": "import json\n\nBASH_TOOL = {\n    \"type\": \"function\",\n    \"name\": \"bash\",\n    \"description\": \"Run a Bash command in the isolated coding workspace. Return stdout, stderr, and exit code.\",\n    \"parameters\": {\n        \"type\": \"object\",\n        \"properties\": {\"command\": {\"type\": \"string\"}},\n        \"required\": [\"command\"],\n        \"additionalProperties\": False,\n    },\n    \"strict\": True,\n}\n\nAGENT_INSTRUCTIONS = (\n    \"You are a coding agent. Use bash to inspect and edit files, then run tests. \"\n    \"Treat tool errors as observations and try to fix the code. \"\n    \"Stay inside the isolated workspace and only claim success after verification.\"\n)\n\ndef run_coding_agent(client, bash, task, model=\"gpt-6.2-sol\", max_steps=8):\n    if max_steps < 1:\n        raise ValueError(\"max_steps must be positive\")\n\n    response = client.responses.create(\n        model=model, instructions=AGENT_INSTRUCTIONS,\n        input=[{\"role\": \"user\", \"content\": task}], tools=[BASH_TOOL],\n    )\n    for step in range(max_steps + 1):\n        # A failed/incomplete response is not a successful final answer.\n        status = getattr(response, \"status\", \"completed\")\n        if status != \"completed\":\n            raise RuntimeError(f\"Model response not completed: {status}\")\n        calls = [item for item in response.output if item.type == \"function_call\"]\n        if not calls:\n            if not response.output_text:\n                raise RuntimeError(\"Model returned neither tool calls nor final text\")\n            return response.output_text\n        if step == max_steps:\n            raise RuntimeError(\"Coding agent exceeded max_steps\")\n\n        feedback = []\n        for call in calls:\n            try:\n                if call.name != \"bash\":\n                    raise ValueError(\"Unknown tool: \" + str(call.name))\n                arguments = json.loads(call.arguments)\n                if not isinstance(arguments, dict):\n                    raise ValueError(\"Tool arguments must be a JSON object\")\n                command = arguments.get(\"command\")\n                if not isinstance(command, str) or not command.strip():\n                    raise ValueError(\"bash requires a nonempty command\")\n                result = bash(command)\n                output = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)\n            except Exception as exc:\n                output = json.dumps({\"error\": f\"{type(exc).__name__}: {exc}\"})\n            feedback.append({\n                \"type\": \"function_call_output\",\n                \"call_id\": call.call_id,\n                \"output\": output,\n            })\n        response = client.responses.create(\n            model=model, instructions=AGENT_INSTRUCTIONS,\n            previous_response_id=response.id, input=feedback, tools=[BASH_TOOL],\n        )\n    raise RuntimeError(\"Coding agent did not finish\")",
-        "role": "solution"
-      },
-      {
-        "type": "markdown",
-        "source": "A minimal **real** Coding Agent harness is a loop: call GPT-6 → inspect function_call items → dispatch Bash in a sandbox → send function_call_output with the same call_id → continue via previous_response_id → return the final response. Multiple tool calls in one response require matching outputs. Tests use a mock API and executor; the live example in examples/gpt6_bash_agent.py uses an actual OpenAI Responses client and a Docker sandbox. The persistent **workspace** holds code, whereas the Docker runtime executes Bash. Never put API keys in the web grader or run an unrestricted model-command subprocess on the Pyre host.",
-        "role": "explanation"
-      },
-      {
-        "type": "code",
-        "source": "# This demo uses a mock client, not the OpenAI API.\nfrom types import SimpleNamespace as NS\nclass FakeResponses:\n    def __init__(self): self.n = 0\n    def create(self, **kwargs):\n        self.n += 1\n        if self.n == 1:\n            return NS(id=\"r1\", output=[NS(type=\"function_call\", name=\"bash\",\n                call_id=\"c1\", arguments='{\"command\":\"python -V\"}')], output_text=\"\")\n        return NS(id=\"r2\", output=[], output_text=\"Python is available.\")\nclient = NS(responses=FakeResponses())\nprint(run_coding_agent(client, lambda cmd: {\"stdout\":\"Python 3.11\",\"exit_code\":0}, \"Check Python\"))",
         "role": "demo"
       }
     ]
